@@ -3,9 +3,11 @@
 set -e
 
 die() {
-  echo -e $1 > /dev/stderr
+  echo -e "$1" > /dev/stderr
   exit 1
 }
+
+[[ $EUID -eq 0 ]] || die "Run as root or using sudo."
 
 # Check dependencies
 for DEP in hwinfo \
@@ -25,13 +27,15 @@ if ! locale -a | grep -q '^en_US.utf8$'; then
 fi
 
 MAGIC_FILENAME=i_am_the_magical_booter.dummyfile
+SCRIPT=$0
 
 usage() {
   echo Usages:
-  echo "$0 --write-image <so image> <target device>"
-  echo "$0 --restore-partitions <target device>"
-  echo "$0 --format <target device>"
-  echo "$0 --backup-partitions <target device> <bkp file>"
+  echo "$SCRIPT --write-image <so image> <target device>"
+  echo "$SCRIPT --restore-partitions <target device>"
+  echo "$SCRIPT --format <target device>"
+  echo "$SCRIPT --backup-partitions <target device> <bkp file>"
+  echo "$SCRIPT --install-deps"
 }
 
 get_device_name() {
@@ -127,6 +131,8 @@ EOF
   SECOND_PARTITION_MOUNT_POINT=`mktemp -d` || die 'Could not create temp dir'
   mount ${TARGET_DEVICE}2 $SECOND_PARTITION_MOUNT_POINT
   touch ${SECOND_PARTITION_MOUNT_POINT}/${MAGIC_FILENAME}
+  cp "$SCRIPT" ${SECOND_PARTITION_MOUNT_POINT}/
+  sync
   umount ${SECOND_PARTITION_MOUNT_POINT}
   rmdir $SECOND_PARTITION_MOUNT_POINT
 
@@ -217,6 +223,9 @@ write_image() {
   echo "dding [$RAMDISK_MNT_DIR/$BASENAME] to [$TARGET_DEVICE ($TARGET_DEVICE_NAME)]"
   dd if=$RAMDISK_MNT_DIR/$BASENAME bs=$BLOCK_SIZE | pv -s $IMAGE_SIZE | dd of=$TARGET_DEVICE bs=$BLOCK_SIZE
   echo "Syncronizing operation..."
+  echo
+  echo Sometimes the progress bar is not accurate and this syncing operation may take some time.
+  echo Please wait...
   sync
 
   rm $RAMDISK_MNT_DIR/$BASENAME
@@ -230,8 +239,6 @@ write_image() {
   exit 0
 }
 
-[[ $EUID -eq 0 ]] || die "Run as root or using sudo."
-
 echo "WARNING:"
 echo -e "Be sure that no other process is using the device.\n
 Neither your terminal should be using its directory.\n
@@ -242,6 +249,14 @@ case "$1" in
   --write-image) shift; write_image $@;;
   --format) shift; format $@;;
   --backup-partitions) shift; backup_partitions $@;;
+  --install-deps) shift; apt install \
+                               hwinfo \
+                               util-linux `# lsblk findmnt` \
+                               coreutils `# stat` \
+                               pv \
+                               psmisc `# fuser` \
+                               parted \
+                               e2fsprogs `# mkfs.ext4` ;;
   *) usage; exit 0;;
 esac
 
